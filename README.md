@@ -59,8 +59,8 @@
 
 ```bash
 # 1. リポジトリをクローン
-git clone [https://github.com/your-username/your-repo-name.git](https://github.com/your-username/your-repo-name.git)
-cd your-repo-name
+git clone https://github.com/NERO11110/ElecThief.app.git
+cd ElecThief.app
 
 # 2. 依存ライブラリのインストール
 pip install -r requirements.txt
