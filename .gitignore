@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 仮想環境
+.venv/
+venv/
+env/
+
+# 自動生成されるセーブデータ
+save.json
+
+# OS・エディタ関連
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 環境変数（機密情報対策）
+.env
