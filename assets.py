@@ -120,12 +120,14 @@ def create_sounds() -> dict:
     """外部ファイル不要で効果音をプログラム生成"""
     sounds = {
         "footstep": None,
+        "student_step": None,
         "warning": None,
         "overheat": None,
         "hide": None,
+        "page": None,
         "gameover": None,
-        "bonus" : None,
-        "chime" : None,
+        "bonus": None,
+        "chime": None,
     }
     if not HAS_NUMPY:
         return sounds
@@ -141,6 +143,13 @@ def create_sounds() -> dict:
         wave = (np.sin(2 * np.pi * 160 * t) * 0.6 +
                 np.random.uniform(-0.3, 0.3, len(t))) * env * 0.35
         sounds["footstep"] = _make_sound(wave)
+
+        # 騒がしい生徒の足音（少し高めで軽いパタパタ音）
+        t = np.linspace(0, 0.06, int(sr * 0.06), False)
+        env = np.exp(-t * 50)
+        wave = (np.sin(2 * np.pi * 280 * t) * 0.5 +
+                np.random.uniform(-0.25, 0.25, len(t))) * env * 0.25
+        sounds["student_step"] = _make_sound(wave)
 
         # 警告・出現（ピキッ）
         t = np.linspace(0, 0.18, int(sr * 0.18), False)
@@ -162,8 +171,20 @@ def create_sounds() -> dict:
         wave = np.random.uniform(-1.0, 1.0, len(t)) * env * 0.18
         sounds["hide"] = _make_sound(wave)
 
-        # ゲームオーバー（ガーン…）
-        # try ブロックの最後（gameover の下）に追加
+        # ページめくり（ペラッ）
+        t = np.linspace(0, 0.07, int(sr * 0.07), False)
+        env = np.sin(np.pi * t / 0.07) * np.exp(-t * 18)
+        sounds["page"] = _make_sound(
+            np.random.uniform(-1.0, 1.0, len(t)) * env * 0.22)
+
+        # ゲームオーバー（ガーン…：不協和音＋低音ドロップ）
+        t = np.linspace(0, 0.7, int(sr * 0.7), False)
+        env = np.exp(-t * 3.5)
+        low = np.sin(2 * np.pi * np.linspace(180, 75, len(t)) * t) * 0.55
+        dissonance = (np.sin(2 * np.pi * 116 * t) * 0.35 +
+                      np.sin(2 * np.pi * 123 * t) * 0.35)
+        sounds["gameover"] = _make_sound((low + dissonance) * env * 0.55)
+
         # ギリギリ回避・コンボボーナス（ピロン♪）
         t = np.linspace(0, 0.22, int(sr * 0.22), False)
         env = np.exp(-t * 10)
@@ -244,18 +265,22 @@ def load_save_data() -> dict:
                 return {
                     "high_score": int(data.get("high_score", 0)),
                     "tutorial_done": bool(data.get("tutorial_done", False)),
+                    "records": list(data.get("records", [])),
                 }
         except Exception:
             pass
-    return {"high_score": 0, "tutorial_done": False}
+    return {"high_score": 0, "tutorial_done": False, "records": []}
 
 
-def save_game_data(high_score: int, tutorial_done: bool) -> None:
+def save_game_data(high_score: int, tutorial_done: bool, records: list) -> None:
     try:
         with open(SAVE_FILE, "w", encoding="utf-8") as f:
             json.dump(
-                {"high_score": int(high_score),
-                 "tutorial_done": bool(tutorial_done)},
+                {
+                    "high_score": int(high_score),
+                    "tutorial_done": bool(tutorial_done),
+                    "records": list(records),
+                },
                 f,
                 ensure_ascii=False,
                 indent=2,
