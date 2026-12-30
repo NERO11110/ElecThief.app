@@ -1,9 +1,11 @@
 import math
 import pygame
 from settings import (
-    WIDTH, HEIGHT, COLOR_WHITE, COLOR_INK, COLOR_CREAM, COLOR_GREEN,
-    COLOR_YELLOW, COLOR_ORANGE, COLOR_RED, COLOR_CYAN, COLOR_GRAY, COLOR_DARK,
-    get_title_by_score
+    WIDTH, HEIGHT, HEAT_BOOST_THRESHOLD, PHASE_DURATION,
+    COLOR_WHITE, COLOR_INK, COLOR_CREAM, COLOR_GREEN,
+    COLOR_YELLOW, COLOR_ORANGE, COLOR_RED, COLOR_CYAN, COLOR_PURPLE,
+    COLOR_GRAY, COLOR_DARK,
+    get_title_by_score, format_clock,
 )
 
 
@@ -114,6 +116,19 @@ def draw_particles(screen: pygame.Surface, particles: list) -> None:
             screen.blit(surf, (int(p["x"] - s // 2), int(p["y"] - s // 2)))
 
 
+def draw_popups(screen: pygame.Surface, assets: dict, popups: list) -> None:
+    """ボーナスやイベントのポップアップ文字を描画"""
+    font = assets["font_big"]
+    for pop in popups:
+        x, y = int(pop["x"]), int(pop["y"])
+        text = pop["text"]
+        for dx, dy in [(-2, 0), (2, 0), (0, -2), (0, 2)]:
+            outline = font.render(text, True, COLOR_INK)
+            screen.blit(outline, (x + dx, y + dy))
+        txt = font.render(text, True, pop["color"])
+        screen.blit(txt, (x, y))
+
+
 def draw_danger_flash(screen: pygame.Surface, caught_ratio: float) -> None:
     """見つかる寸前に画面の縁を赤く点滅"""
     if caught_ratio <= 0:
@@ -123,6 +138,68 @@ def draw_danger_flash(screen: pygame.Surface, caught_ratio: float) -> None:
     pygame.draw.rect(overlay, (*COLOR_RED, alpha),
                      (0, 0, WIDTH, HEIGHT), width=14)
     screen.blit(overlay, (0, 0))
+
+
+def draw_boost_aura(screen: pygame.Surface, is_boost: bool, is_turbo: bool) -> None:
+    """高熱ブースト・急速充電中に画面の縁を脈打って光らせる"""
+    if not (is_boost or is_turbo):
+        return
+    ticks = pygame.time.get_ticks()
+    pulse = (math.sin(ticks * 0.015) + 1.0) * 0.5  # 0.0〜1.0
+    alpha = int(45 + 75 * pulse)
+    color = COLOR_RED if (is_boost and is_turbo) else (
+        COLOR_ORANGE if is_boost else COLOR_YELLOW)
+    overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    pygame.draw.rect(overlay, (*color, alpha), (0, 0, WIDTH, HEIGHT), width=10)
+    screen.blit(overlay, (0, 0))
+
+
+def draw_clock_badge(screen: pygame.Surface, assets: dict, play_frames: int) -> None:
+    """左上カードの下に、放課後の時刻と次のチャイムまでのゲージを大きく表示"""
+    clock_str = format_clock(play_frames)
+    progress = (play_frames % PHASE_DURATION) / PHASE_DURATION
+
+    bx, by = 14, 128
+    draw_pop_box(
+        screen, (bx, by, 180, 54), COLOR_INK,
+        border_color=COLOR_YELLOW, border_width=3, radius=12, shadow_offset=3
+    )
+
+    font_small = assets["font_small"]
+    font_title = assets["font_title"]
+    screen.blit(font_small.render(
+        "放課後", True, COLOR_YELLOW), (bx + 12, by + 10))
+    screen.blit(font_title.render(clock_str, True,
+                COLOR_WHITE), (bx + 68, by + 6))
+
+    bar_x, bar_y, bar_w, bar_h = bx + 12, by + 37, 156, 8
+    pygame.draw.rect(screen, COLOR_DARK, (bar_x, bar_y,
+                     bar_w, bar_h), border_radius=4)
+    fill_w = int(bar_w * progress)
+    if fill_w > 0:
+        pygame.draw.rect(screen, COLOR_CYAN, (bar_x, bar_y,
+                         fill_w, bar_h), border_radius=4)
+
+
+def draw_combo_badge(screen: pygame.Surface, assets: dict, combo: int) -> None:
+    """コンボ数を右上カードの下に派手なバッジで大きく表示"""
+    if combo <= 0:
+        return
+    ticks = pygame.time.get_ticks()
+    bob = int(math.sin(ticks * 0.018) * 3)
+    bx, by = WIDTH - 205, 130 + bob
+    bg_color = COLOR_RED if combo >= 5 else (
+        COLOR_ORANGE if combo >= 3 else COLOR_YELLOW)
+    draw_pop_box(screen, (bx, by, 190, 58), bg_color,
+                 radius=14, shadow_offset=4)
+
+    font_title = assets["font_title"]
+    font_small = assets["font_small"]
+    mult = 1.0 + (combo - 1) * 0.5
+    screen.blit(font_title.render(
+        f"{combo} COMBO!", True, COLOR_INK), (bx + 18, by + 6))
+    screen.blit(font_small.render(
+        f"回避ボーナス x{mult:.1f}", True, COLOR_WHITE), (bx + 22, by + 34))
 
 
 def draw_ui(
@@ -137,19 +214,19 @@ def draw_ui(
     font_medium = assets["font_medium"]
     font_small = assets["font_small"]
 
-    draw_pop_box(screen, (14, 12, 420, 104), COLOR_CREAM, radius=16)
+    draw_pop_box(screen, (14, 12, 420, 108), COLOR_CREAM, radius=16)
 
     score = int(state["score"])
     high_score = state["high_score"]
-    draw_pop_box(screen, (WIDTH - 246, 12, 232, 104), COLOR_CREAM, radius=16)
+    draw_pop_box(screen, (WIDTH - 246, 12, 232, 108), COLOR_CREAM, radius=16)
 
     screen.blit(font_big.render(
         f"SCORE: {score}", True, COLOR_INK), (WIDTH - 228, 22))
     screen.blit(font_small.render(
-        f"HIGH : {high_score}", True, COLOR_GRAY), (WIDTH - 228, 52))
+        f"HIGH : {high_score}", True, COLOR_GRAY), (WIDTH - 228, 54))
     rank_name = get_title_by_score(score)
     screen.blit(font_small.render(
-        f"称号: {rank_name}", True, (40, 140, 210)), (WIDTH - 228, 78))
+        f"称号: {rank_name}", True, (40, 140, 210)), (WIDTH - 228, 80))
 
     if state["game_state"] == "PLAY":
         watcher = state["current_watcher"]
@@ -157,11 +234,17 @@ def draw_ui(
             status_text, status_color = "ノートで隠蔽中！", (40, 140, 210)
         elif state["overheat_timer"] > 0:
             status_text, status_color = "アチチ！冷却中...", COLOR_RED
+        elif state.get("event_name") == "BLACKOUT":
+            status_text, status_color = "【停電】今がチャンス！", COLOR_PURPLE
+        elif state.get("event_name") == "TURBO":
+            status_text, status_color = "【急速充電】ブースト中！", COLOR_ORANGE
+        elif state.get("heat", 0) >= HEAT_BOOST_THRESHOLD and watcher.name == "NONE":
+            status_text, status_color = "高熱ブースト！2倍！", COLOR_ORANGE
         else:
             status_text = watcher.label
             status_color = COLOR_INK if watcher.name == "NONE" else COLOR_RED
         screen.blit(font_title.render(
-            status_text, True, status_color), (32, 22))
+            status_text, True, status_color), (32, 20))
 
         battery = state["battery"]
         bat_color = COLOR_GREEN if battery > 25 else COLOR_RED
@@ -171,11 +254,38 @@ def draw_ui(
         draw_pop_gauge(screen, 130, 59, 280, 18, battery / 100.0, bat_color)
 
         heat = state["heat"]
-        heat_color = COLOR_RED if state["overheat_timer"] > 0 or heat > 75 else COLOR_ORANGE
-        heat_label = "過熱!" if state["overheat_timer"] > 0 else f"{int(heat)}%"
+        is_boost = heat >= HEAT_BOOST_THRESHOLD and state["overheat_timer"] == 0
+        is_turbo = state.get("event_name") == "TURBO"
+        heat_color = (
+            COLOR_RED if state["overheat_timer"] > 0 or heat > 85
+            else (COLOR_ORANGE if is_boost else COLOR_YELLOW)
+        )
+        heat_label = (
+            "過熱!" if state["overheat_timer"] > 0
+            else (f"2倍! {int(heat)}%" if is_boost else f"{int(heat)}%")
+        )
         screen.blit(font_medium.render(
             f"発熱 {heat_label}", True, COLOR_INK), (32, 84))
         draw_pop_gauge(screen, 130, 87, 280, 18, heat / 100.0, heat_color)
+
+        # 視認性を強める独立バッジ＆ブーストオーラ
+        draw_boost_aura(screen, is_boost, is_turbo)
+        draw_clock_badge(screen, assets, state.get("play_frames", 0))
+        draw_combo_badge(screen, assets, state.get("combo", 0))
+
+        # ブースト中は充電器のすぐ上に点滅バッジを出す
+        if is_boost or is_turbo:
+            ticks = pygame.time.get_ticks()
+            if (ticks // 140) % 2 == 0:
+                b_text = (
+                    "超ブースト中!!" if (is_boost and is_turbo)
+                    else ("高熱 2倍!!" if is_boost else "急速充電!!")
+                )
+                b_color = COLOR_RED if (is_boost and is_turbo) else COLOR_ORANGE
+                draw_pop_box(screen, (28, 200, 165, 34), b_color,
+                             radius=10, shadow_offset=2, border_width=2)
+                screen.blit(font_medium.render(
+                    b_text, True, COLOR_WHITE), (46, 207))
 
         # 隠すアクションの視覚表示（下からシュッとスライドするノート）
         hide_anim = state.get("hide_anim", 0.0)
@@ -201,7 +311,7 @@ def draw_ui(
         screen.blit(font_title.render(
             f"GAME OVER! ({mode_str})", True, COLOR_RED), (200, 146))
         screen.blit(font_medium.render(
-            state["lose_reason"], True, COLOR_INK), (150, 192))
+            state["lose_reason"], True, COLOR_INK), (140, 192))
         final_title = get_title_by_score(score)
         screen.blit(font_medium.render(
             f"獲得称号：{final_title}", True, (40, 140, 210)), (150, 230))
@@ -256,28 +366,27 @@ def draw_title_screen(
                  COLOR_WHITE, radius=12, shadow_offset=3)
     screen.blit(
         font_small.render(
-            "充電: 左クリック/Space   隠す(リアル): 右クリック/Shift   [H] ヘルプ", True, COLOR_INK
-        ),
+            "充電: 左クリック/Space   隠す(リアル): 右クリック/Shift   [H] ヘルプ", True, COLOR_INK),
         (82, 378),
     )
 
 
 TUTORIAL_STEPS = [
     (
-        "STEP 1 / 3 基本のあそびかた",
+        "STEP 1 / 3 基本＆高熱ブースト",
         [
             "左クリック / Space長押し で充電器をさして盗電！",
-            "電池が 0% になるか、見回りにバレたら終了。",
-            "充電しすぎると「発熱」してオーバーヒートするぞ！",
+            "発熱が 70%〜99% の間は充電速度＆スコアが 2倍！",
+            "100%でオーバーヒートするので寸前で止めよう！",
         ],
         COLOR_GREEN,
     ),
     (
-        "STEP 2 / 3 見回りの予兆を見逃すな！",
+        "STEP 2 / 3 ギリギリ回避とコンボ",
         [
-            "廊下から「ｶﾂｶﾂ…」「ｷﾞｼｯ!」と音がしたら接近の合図。",
-            "素通り（フェイント）や、戻ってくる二段構えもあるぞ！",
-            "画面下の黄色い警戒テープもチェックしよう。",
+            "「ｶﾂｶﾂ…」「ｷﾞｼｯ!」が鳴ったら接近の合図。",
+            "現れる直前で充電をやめる／隠すとコンボ＆ボーナス！",
+            "時刻が進むほど難しくなり、停電や急速充電も起きるぞ。",
         ],
         COLOR_YELLOW,
     ),

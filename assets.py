@@ -124,6 +124,8 @@ def create_sounds() -> dict:
         "overheat": None,
         "hide": None,
         "gameover": None,
+        "bonus" : None,
+        "chime" : None,
     }
     if not HAS_NUMPY:
         return sounds
@@ -161,11 +163,19 @@ def create_sounds() -> dict:
         sounds["hide"] = _make_sound(wave)
 
         # ゲームオーバー（ガーン…）
+        # try ブロックの最後（gameover の下）に追加
+        # ギリギリ回避・コンボボーナス（ピロン♪）
+        t = np.linspace(0, 0.22, int(sr * 0.22), False)
+        env = np.exp(-t * 10)
+        wave = (np.sin(2 * np.pi * 880 * t) * 0.5 +
+                np.sin(2 * np.pi * 1320 * t) * 0.5) * env * 0.35
+        sounds["bonus"] = _make_sound(wave)
+
+        # 放課後のチャイム（キーン…）
         t = np.linspace(0, 0.55, int(sr * 0.55), False)
-        env = np.exp(-t * 3.5)
-        freq = np.linspace(380, 120, len(t))
-        wave = np.sin(2 * np.pi * np.cumsum(freq) / sr) * env * 0.45
-        sounds["gameover"] = _make_sound(wave)
+        env = np.exp(-t * 4)
+        wave = np.sin(2 * np.pi * 659 * t) * env * 0.3
+        sounds["chime"] = _make_sound(wave)
     except Exception as e:
         print(f"サウンド初期化スキップ: {e}")
 

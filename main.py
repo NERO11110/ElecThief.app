@@ -4,14 +4,19 @@ import pygame
 from settings import (
     WIDTH, HEIGHT, FPS, TITLE,
     INITIAL_BATTERY, CHARGE_SPEED, DISCHARGE_SPEED, SCORE_PER_FRAME,
-    HEAT_RISE_RATE, HEAT_COOL_RATE, OVERHEAT_LOCK_TIME,
-    WARNING_TIME, FEINT_CHANCE, RETURN_CHANCE, COLOR_WHITE
+    HEAT_BOOST_THRESHOLD, HEAT_RISE_RATE, HEAT_COOL_RATE, OVERHEAT_LOCK_TIME,
+    WARNING_TIME, JUST_SAFE_FRAMES, JUST_SAFE_BONUS,
+    FEINT_CHANCE, RETURN_CHANCE,
+    PHASE_DURATION, PHASE_BONUS, EVENT_CHANCE, EVENT_DURATION,
+    COLOR_WHITE, COLOR_YELLOW, COLOR_CYAN, COLOR_PURPLE, COLOR_ORANGE, COLOR_RED,
+    format_clock,
 )
 from assets import load_all_assets, load_save_data, save_game_data, play_sound
 from entities import create_watchers
 from ui import (
     draw_warning_effect,
     draw_particles,
+    draw_popups,
     draw_danger_flash,
     draw_ui,
     draw_title_screen,
@@ -37,6 +42,16 @@ def main():
     watchers = create_watchers(assets)
     NONE, TEACHER, CHAIRMAN = watchers["NONE"], watchers["TEACHER"], watchers["CHAIRMAN"]
 
+    def add_popup(state: dict, text: str, x: int, y: int, color: tuple) -> None:
+        state["popups"].append({
+            "text": text,
+            "x": x,
+            "y": y,
+            "color": color,
+            "life": 50,
+            "max_life": 50,
+        })
+
     def reset_game(high_score: int, mode: str, tutorial_done: bool) -> dict:
         return {
             "mode": mode,
@@ -52,13 +67,22 @@ def main():
             "lose_reason": "",
             "current_watcher": NONE,
             "next_watcher": None,
-            "watch_timer": 150,
+            "watch_timer": 140,
             "warning_timer": 0,
+            "warning_max": WARNING_TIME,
             "is_feint": False,
             "is_hiding": False,
             "prev_hiding": False,
+            "prev_charging": False,
             "hide_anim": 0.0,
+            "combo": 0,
+            "just_safe_claimed": False,
+            "play_frames": 0,
+            "phase_level": 0,
+            "event_name": "",       # "", "BLACKOUT", "TURBO"
+            "event_timer": 0,
             "particles": [],
+            "popups": [],
         }
 
     save_data = load_save_data()
@@ -143,10 +167,43 @@ def main():
         )
 
         if state["game_state"] == "PLAY":
+            state["play_frames"] += 1
+            difficulty = min(1.0, state["phase_level"]
+                             * 0.14 + state["score"] / 25000.0)
+
+            # --- 放課後の時刻（フェーズ進行） ---
+            new_phase = state["play_frames"] // PHASE_DURATION
+            if new_phase > state["phase_level"]:
+                state["phase_level"] = new_phase
+                bonus = PHASE_BONUS
+                state["score"] += bonus
+                state["heat"] = max(0.0, state["heat"] - 35.0)
+                play_sound(assets, "chime")
+                clock_str = format_clock(state["play_frames"])
+                add_popup(state, f"{clock_str} 突破! +{bonus}",
+                          230, 145, COLOR_CYAN)
+
+                # 時刻進行時に確率で特殊イベント発生
+                if state["event_timer"] == 0 and random.random() < EVENT_CHANCE + 0.15:
+                    state["event_name"] = random.choice(["BLACKOUT", "TURBO"])
+                    state["event_timer"] = EVENT_DURATION
+                    if state["event_name"] == "BLACKOUT":
+                        state["current_watcher"] = NONE
+                        state["warning_timer"] = 0
+                        state["next_watcher"] = None
+                        add_popup(state, "停電! 今のうちに充電!", 210, 185, COLOR_PURPLE)
+                    else:
+                        add_popup(state, "急速充電タイム!", 240, 185, COLOR_ORANGE)
+
+            # --- 特殊イベントタイマー ---
+            if state["event_timer"] > 0:
+                state["event_timer"] -= 1
+                if state["event_timer"] == 0:
+                    state["event_name"] = ""
+
             # --- ノート隠蔽アニメーション & SE ---
             if state["is_hiding"] and not state["prev_hiding"]:
                 play_sound(assets, "hide")
-            state["prev_hiding"] = state["is_hiding"]
             target_anim = 1.0 if state["is_hiding"] else 0.0
             state["hide_anim"] += (target_anim - state["hide_anim"]) * 0.28
 
@@ -154,76 +211,125 @@ def main():
             if state["overheat_timer"] > 0:
                 state["overheat_timer"] -= 1
 
+            # --- ギリギリ回避ボーナス判定 ---
+            if (
+                state["warning_timer"] > 0
+                and state["warning_timer"] <= JUST_SAFE_FRAMES
+                and not state["is_feint"]
+                and not state["just_safe_claimed"]
+            ):
+                stopped_just_in_time = (
+                    (state["mode"] == "SIMPLE" and state["prev_charging"]
+                     and not is_charging)
+                    or (state["mode"] == "REAL" and state["is_hiding"] and not state["prev_hiding"])
+                )
+                if stopped_just_in_time:
+                    state["combo"] += 1
+                    state["just_safe_claimed"] = True
+                    bonus = int(JUST_SAFE_BONUS *
+                                (1.0 + (state["combo"] - 1) * 0.5))
+                    state["score"] += bonus
+                    play_sound(assets, "bonus")
+                    label = f"セーフ! +{bonus}" if state["combo"] == 1 else f"{state['combo']}コンボ! +{bonus}"
+                    add_popup(state, label, 180, 210, COLOR_YELLOW)
+
             # --- 予兆中の足音・警告SE ---
             if state["warning_timer"] > 0 and state["warning_timer"] % 18 == 0:
                 play_sound(assets, "footstep")
-            if state["warning_timer"] == 20 and not state["is_feint"]:
+            if state["warning_timer"] == max(10, int(state["warning_max"] * 0.36)) and not state["is_feint"]:
                 play_sound(assets, "warning")
 
-            # --- 見回りの切り替え（予兆・フェイント・二段構え） ---
-            if state["warning_timer"] > 0:
-                state["warning_timer"] -= 1
-                if state["warning_timer"] == 0:
-                    if state["is_feint"]:
-                        state["is_feint"] = False
-                        state["next_watcher"] = None
-                        state["watch_timer"] = random.randint(60, 120)
-                    else:
-                        state["current_watcher"] = state["next_watcher"]
-                        state["next_watcher"] = None
-                        state["caught_frames"] = 0
-                        w = state["current_watcher"]
-                        state["watch_timer"] = random.randint(
-                            w.min_time, w.max_time)
-            else:
-                state["watch_timer"] -= 1
-                if state["watch_timer"] <= 0:
-                    if state["current_watcher"] == NONE:
-                        state["next_watcher"] = TEACHER if random.random(
-                        ) < 0.7 else CHAIRMAN
-                        state["is_feint"] = random.random() < FEINT_CHANCE
-                        state["warning_timer"] = WARNING_TIME
-                    else:
-                        if random.random() < RETURN_CHANCE and state["battery"] >= 40.0:
-                            state["next_watcher"] = state["current_watcher"]
+            # --- 見回りの切り替え（停電中はスキップ） ---
+            if state["event_name"] != "BLACKOUT":
+                if state["warning_timer"] > 0:
+                    state["warning_timer"] -= 1
+                    if state["warning_timer"] == 0:
+                        state["just_safe_claimed"] = False
+                        if state["is_feint"]:
                             state["is_feint"] = False
-                            state["current_watcher"] = NONE
-                            state["warning_timer"] = 35
+                            state["next_watcher"] = None
+                            state["watch_timer"] = random.randint(55, 110)
                         else:
-                            state["current_watcher"] = NONE
+                            state["current_watcher"] = state["next_watcher"]
+                            state["next_watcher"] = None
                             state["caught_frames"] = 0
+                            w = state["current_watcher"]
                             state["watch_timer"] = random.randint(
-                                NONE.min_time, NONE.max_time)
+                                w.min_time, w.max_time)
+                else:
+                    state["watch_timer"] -= 1
+                    if state["watch_timer"] <= 0:
+                        if state["current_watcher"] == NONE:
+                            # 難易度が高いほど風紀委員長の出現率アップ
+                            chairman_prob = 0.28 + difficulty * 0.32
+                            next_w = CHAIRMAN if random.random() < chairman_prob else TEACHER
+                            state["next_watcher"] = next_w
+                            state["is_feint"] = random.random() < FEINT_CHANCE
+                            state["just_safe_claimed"] = False
+                            speed_scale = max(0.65, 1.0 - difficulty * 0.28)
+                            w_time = max(
+                                24, int(WARNING_TIME * next_w.warning_scale * speed_scale))
+                            state["warning_timer"] = w_time
+                            state["warning_max"] = w_time
+                        else:
+                            return_prob = RETURN_CHANCE + difficulty * 0.14
+                            if random.random() < return_prob and state["battery"] >= 40.0:
+                                w = state["current_watcher"]
+                                state["next_watcher"] = w
+                                state["is_feint"] = False
+                                state["just_safe_claimed"] = False
+                                state["current_watcher"] = NONE
+                                w_time = max(22, int(35 * w.warning_scale))
+                                state["warning_timer"] = w_time
+                                state["warning_max"] = w_time
+                            else:
+                                state["current_watcher"] = NONE
+                                state["caught_frames"] = 0
+                                min_wait = max(
+                                    45, int(NONE.min_time * (1.0 - difficulty * 0.32)))
+                                max_wait = max(
+                                    90, int(NONE.max_time * (1.0 - difficulty * 0.35)))
+                                state["watch_timer"] = random.randint(
+                                    min_wait, max_wait)
 
-            # --- 充電・発熱・スコア ---
+            # --- 充電・発熱・高熱ブースト・スコア ---
+            is_heat_boost = is_charging and state["heat"] >= HEAT_BOOST_THRESHOLD
+            is_turbo = state["event_name"] == "TURBO"
+
             if is_charging:
-                state["battery"] += CHARGE_SPEED
-                state["score"] += SCORE_PER_FRAME
-                state["heat"] += HEAT_RISE_RATE
+                mult = 2.0 if is_heat_boost else 1.0
+                if is_turbo:
+                    mult *= 1.5
+                state["battery"] += CHARGE_SPEED * \
+                    (1.6 if is_heat_boost else 1.0) * (1.5 if is_turbo else 1.0)
+                state["score"] += SCORE_PER_FRAME * mult
+                state["heat"] += HEAT_RISE_RATE * (1.2 if is_turbo else 1.0)
 
                 if state["heat"] >= 100.0:
                     state["heat"] = 100.0
                     state["overheat_timer"] = OVERHEAT_LOCK_TIME
+                    state["combo"] = 0
                     play_sound(assets, "overheat")
+                    add_popup(state, "オーバーヒート!", 110, 220, COLOR_ORANGE)
             else:
-                state["battery"] -= DISCHARGE_SPEED
+                state["battery"] -= DISCHARGE_SPEED * (1.0 + difficulty * 0.2)
                 cool = HEAT_COOL_RATE * (1.2 if not state["is_hiding"] else 0.7)
                 state["heat"] = max(0.0, state["heat"] - cool)
 
             # --- パーティクル生成（充電スパーク・発熱湯気） ---
             particles = state["particles"]
-            if is_charging and random.random() < 0.45:
+            if is_charging and random.random() < (0.7 if is_heat_boost else 0.45):
                 particles.append({
                     "type": "spark",
                     "x": random.randint(60, 180),
                     "y": random.randint(270, 360),
-                    "vx": random.uniform(-2.2, 2.2),
-                    "vy": random.uniform(-3.0, -0.5),
-                    "size": random.uniform(2, 4.5),
+                    "vx": random.uniform(-2.8, 2.8),
+                    "vy": random.uniform(-3.5, -0.5),
+                    "size": random.uniform(2.5, 5.0 if is_heat_boost else 4.0),
                     "life": 14,
                     "max_life": 14,
                 })
-            if (state["heat"] > 75 or state["overheat_timer"] > 0) and random.random() < 0.35:
+            if (state["heat"] > 70 or state["overheat_timer"] > 0) and random.random() < 0.35:
                 particles.append({
                     "type": "steam",
                     "x": random.randint(85, 165),
@@ -242,39 +348,47 @@ def main():
                     p["size"] += 0.2
             state["particles"] = [p for p in particles if p["life"] > 0]
 
+            # --- ポップアップ更新 ---
+            for pop in state["popups"]:
+                pop["y"] -= 0.9
+                pop["life"] -= 1
+            state["popups"] = [pop for pop in state["popups"] if pop["life"] > 0]
+
             # --- バレ判定 ---
             w = state["current_watcher"]
+            clock_str = format_clock(state["play_frames"])
             if w.out_frames > 0:
-                if state["mode"] == "SIMPLE":
-                    if is_charging:
-                        state["caught_frames"] += 1
-                        if state["caught_frames"] >= w.out_frames:
-                            state["game_state"] = "LOSE"
-                            play_sound(assets, "gameover")
-                            save_game_data(
-                                state["high_score"], state["tutorial_done"])
-                            state["lose_reason"] = (
-                                "先生に見つかった！「何してるんだ！」"
-                                if w == TEACHER
-                                else "委員長に通報された！「盗電は校則違反よ！」"
-                            )
+                if state["prev_charging"] != is_charging:
+                    state["caught_frames"] += w.out_frames * \
+                        0.6  # 2回カチカチしたらアウト！
+                    add_popup(state, "ｶﾁｯ! (ヤバい!)", 180, 230, COLOR_RED)
+
+                caught = is_charging if state["mode"] == "SIMPLE" else (
+                    not state["is_hiding"])
+                if caught:
+                    state["caught_frames"] += 1
                 else:
-                    if not state["is_hiding"]:
-                        state["caught_frames"] += 1
-                        if state["caught_frames"] >= w.out_frames:
-                            state["game_state"] = "LOSE"
-                            play_sound(assets, "gameover")
-                            save_game_data(
-                                state["high_score"], state["tutorial_done"])
-                            state["lose_reason"] = (
-                                "先生に見つかった！「何してるんだ！」"
-                                if w == TEACHER
-                                else "委員長に通報された！「盗電は校則違反よ！」"
-                            )
-                    else:
-                        state["caught_frames"] = 0
+                    # 0に即リセットせず、少しずつ引く（連打すると溜まってバレる）
+                    state["caught_frames"] = max(
+                        0.0, state["caught_frames"] - 0.30)
+
+                # ← ★判定も if caught: の外に出す（ｶﾁｯ!だけで即アウトにできる）
+                if state["caught_frames"] >= w.out_frames:
+                    state["game_state"] = "LOSE"
+                    state["combo"] = 0
+                    play_sound(assets, "gameover")
+                    save_game_data(state["high_score"], state["tutorial_done"])
+                    state["lose_reason"] = (
+                        f"{clock_str} 先生に見つかった！「何してるんだ！」"
+                        if w == TEACHER
+                        else f"{clock_str} 委員長に通報された！「盗電は校則違反よ！」"
+                    )
             else:
                 state["caught_frames"] = 0
+
+            # 前フレームの状態を最後に保存
+            state["prev_hiding"] = state["is_hiding"]
+            state["prev_charging"] = is_charging
 
             state["battery"] = max(0.0, min(100.0, state["battery"]))
 
@@ -285,7 +399,7 @@ def main():
                 state["game_state"] = "LOSE"
                 play_sound(assets, "gameover")
                 save_game_data(state["high_score"], state["tutorial_done"])
-                state["lose_reason"] = "バッテリー切れ...（電源OFF）"
+                state["lose_reason"] = f"{clock_str} バッテリー切れ...（電源OFF）"
 
         # --- 描画処理 ---
         if assets["bg"]:
@@ -293,13 +407,19 @@ def main():
         else:
             screen.fill((25, 55, 35))
 
+        # 停電イベント中は画面を暗くする
+        if state.get("event_name") == "BLACKOUT" and state["game_state"] == "PLAY":
+            dark = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            dark.fill((15, 18, 35, 120))
+            screen.blit(dark, (0, 0))
+
         if state["game_state"] == "TUTORIAL":
             draw_tutorial_screen(screen, assets, state["tutorial_step"])
         elif state["game_state"] == "TITLE":
             draw_title_screen(screen, assets, state, BTN_SIMPLE, BTN_REAL)
         else:
             if state["game_state"] == "PLAY" and state["warning_timer"] > 0:
-                progress = state["warning_timer"] / WARNING_TIME
+                progress = state["warning_timer"] / max(1, state["warning_max"])
                 draw_warning_effect(screen, assets, progress)
 
             w = state["current_watcher"]
@@ -322,6 +442,7 @@ def main():
                 )
 
             draw_particles(screen, state.get("particles", []))
+            draw_popups(screen, assets, state.get("popups", []))
             if state["game_state"] == "PLAY" and state["current_watcher"].out_frames > 0:
                 draw_danger_flash(
                     screen, state["caught_frames"] / state["current_watcher"].out_frames)
